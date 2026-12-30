@@ -22,6 +22,14 @@
     #splash .r i{width:34px;height:34px;border-radius:50%;border:3.5px solid #4C7FB8;box-sizing:border-box;animation:p 1.2s ease-in-out infinite}
     #splash .r i+i{border-color:#D19A3F;margin-left:-10px;animation-delay:.2s}
     @keyframes p{50%{transform:scale(.88)}}
+    #install{position:fixed;z-index:10;left:12px;right:12px;top:calc(env(safe-area-inset-top) + 12px);margin:0 auto;max-width:440px;display:flex;align-items:center;gap:12px;padding:12px 10px 12px 12px;border-radius:18px;background:#26323A;color:#F2EBE0;font:14px/1.35 Roboto,system-ui,sans-serif;box-shadow:0 8px 28px rgba(0,0,0,.28)}
+    #install[hidden]{display:none}
+    #install img{width:40px;height:40px;border-radius:10px;flex:none}
+    #install .t{flex:1;display:flex;flex-direction:column;gap:2px}
+    #install .t span{opacity:.85;font-size:13px}
+    #install button{font:600 14px Roboto,system-ui,sans-serif;border:0;cursor:pointer}
+    #install .go{background:#E3C58A;color:#221E27;border-radius:30px;padding:9px 16px}
+    #install .x{background:none;color:#F2EBE0;opacity:.7;font-size:22px;line-height:1;padding:4px 8px}
   </style>
 </head>
 <body>
@@ -32,6 +40,67 @@
       if (s) { s.style.opacity = 0; setTimeout(function () { s.remove(); }, 300); }
     });
   </script>
-  <script src="flutter_bootstrap.js" async></script>
+  <div id="install" hidden>
+    <img src="icons/Icon-192.png" alt="">
+    <div class="t"><b>Install Knots</b><span id="install-msg">Add it to your home screen for quick access.</span></div>
+    <button id="install-btn" class="go" hidden>Install</button>
+    <button id="install-x" class="x" aria-label="Dismiss">&times;</button>
+  </div>
+  <script>
+    // Install banner. iOS has no install prompt, so explain Share > Add to
+    // Home Screen; elsewhere use Chrome's beforeinstallprompt.
+    (function () {
+      var KEY = 'knots.installDismissed';
+      var el = document.getElementById('install');
+      var btn = document.getElementById('install-btn');
+      var standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+      var ios = /iphone|ipad|ipod/i.test(navigator.userAgent) ||
+        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+      var deferred = null;
+      function dismissed() { try { return localStorage.getItem(KEY) === '1'; } catch (e) { return false; } }
+      function show() { if (!standalone && !dismissed()) setTimeout(function () { el.hidden = false; }, 1500); }
+      function hide() { el.hidden = true; }
+      document.getElementById('install-x').onclick = function () {
+        hide(); try { localStorage.setItem(KEY, '1'); } catch (e) {}
+      };
+      window.addEventListener('beforeinstallprompt', function (e) {
+        e.preventDefault(); deferred = e; btn.hidden = false; show();
+      });
+      btn.onclick = function () {
+        if (!deferred) return;
+        deferred.prompt();
+        deferred.userChoice.finally(function () { deferred = null; hide(); });
+      };
+      window.addEventListener('appinstalled', hide);
+      if (ios) {
+        document.getElementById('install-msg').innerHTML =
+          'Tap <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px"><path d="M12 3v12M7 8l5-5 5 5"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg> Share, then <b>Add to Home Screen</b>.';
+        show();
+      }
+    })();
+  </script>
+  <script>
+    // One-time refresh of the icon font: it used to be cached for 7 days
+    // under a fixed name, so browsers could keep a copy missing new icons.
+    // cache:'reload' fetches it fresh and overwrites the cached copy.
+    (function () {
+      var KEY = 'knots.fontRefresh', V = '1';
+      function boot() {
+        var s = document.createElement('script');
+        s.src = 'flutter_bootstrap.js'; s.async = true;
+        document.body.appendChild(s);
+      }
+      var done = false;
+      try { done = localStorage.getItem(KEY) === V; } catch (e) {}
+      if (done || !window.fetch) return boot();
+      var started = false;
+      function go() { if (!started) { started = true; boot(); } }
+      setTimeout(go, 3000);
+      Promise.all(['assets/fonts/MaterialIcons-Regular.otf'].map(function (u) {
+        return fetch(u, { cache: 'reload' });
+      })).then(function () { try { localStorage.setItem(KEY, V); } catch (e) {} })
+        .catch(function () {}).finally(go);
+    })();
+  </script>
 </body>
 </html>

@@ -254,10 +254,18 @@ class Tiles extends StatelessWidget {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (c, box) {
-      final cols = math.min(
-        children.length,
+      final n = children.length;
+      var cols = math.min(
+        n,
         math.max(1, ((box.maxWidth + K.gap) / (min + K.gap)).floor()),
       );
+      // Avoid a lone tile on its own row (e.g. 3 tiles as 2 + 1 on phones):
+      // squeeze in one more column when the tiles can still be ~80% of min.
+      if (n % cols != 0 &&
+          cols < n &&
+          (box.maxWidth - K.gap * cols) / (cols + 1) >= min * .8) {
+        cols++;
+      }
       final w = (box.maxWidth - K.gap * (cols - 1)) / cols;
       return Wrap(
         spacing: K.gap,
@@ -722,4 +730,34 @@ class SidePicker extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Asks before deleting [name]. Resolves to true only on "Delete".
+Future<bool> confirmDelete(
+  BuildContext context,
+  String name, {
+  String? note,
+}) async {
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (c) => AlertDialog(
+      title: Text(name.isEmpty ? 'Delete this?' : 'Delete "$name"?'),
+      content: Text(note ?? 'You can undo this right after deleting.'),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(c, false),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(
+            backgroundColor: const Color(0xFFC0443C),
+            foregroundColor: Colors.white,
+          ),
+          onPressed: () => Navigator.pop(c, true),
+          child: const Text('Delete'),
+        ),
+      ],
+    ),
+  );
+  return ok == true;
 }

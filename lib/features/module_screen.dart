@@ -19,6 +19,7 @@ class _ModuleScreenState extends ConsumerState<ModuleScreen> {
   String _q = '';
   String _side = 'all';
   String _flt = 'all';
+  final Set<String> _on = {}; // active Toggle labels
 
   Module get m => widget.m;
 
@@ -32,6 +33,9 @@ class _ModuleScreenState extends ConsumerState<ModuleScreen> {
       if (_side != 'all' && r.side != _side) return false;
       if (_flt != 'all' && m.filterKey != null && r.s(m.filterKey!) != _flt)
         return false;
+      for (final t in m.toggles) {
+        if (_on.contains(t.label) && !t.test(r)) return false;
+      }
       if (_q.isNotEmpty) {
         final hay = r.d.values.whereType<String>().join(' ').toLowerCase();
         if (!hay.contains(_q.toLowerCase())) return false;
@@ -49,7 +53,7 @@ class _ModuleScreenState extends ConsumerState<ModuleScreen> {
           title: m.title,
           subtitle: m.subtitle,
           actions: [
-            if (context.wide)
+            if (context.wide && !m.readOnly)
               FilledButton.icon(
                 onPressed: () => showRecordForm(context, ref, m),
                 icon: const Icon(Icons.add_rounded, size: 20),
@@ -102,10 +106,35 @@ class _ModuleScreenState extends ConsumerState<ModuleScreen> {
                         outline: true,
                       ),
                   ],
+                  if (m.toggles.isNotEmpty) ...[
+                    const SizedBox(width: 8),
+                    for (final t in m.toggles)
+                      _chip(
+                        t.label,
+                        _on.contains(t.label),
+                        () => setState(
+                          () => _on.contains(t.label)
+                              ? _on.remove(t.label)
+                              : _on.add(t.label),
+                        ),
+                        icon: t.icon,
+                        outline: true,
+                      ),
+                  ],
                 ],
               ),
             ),
             const SizedBox(height: 14),
+            if (m.countLabel != null && all.isNotEmpty) ...[
+              Padding(
+                padding: const EdgeInsets.only(left: 4),
+                child: Text(
+                  m.countLabel!(list),
+                  style: context.tt.labelLarge?.copyWith(color: context.muted),
+                ),
+              ),
+              const SizedBox(height: 10),
+            ],
             if (async.isLoading && all.isEmpty)
               const SkeletonList()
             else if (list.isEmpty)
@@ -116,7 +145,7 @@ class _ModuleScreenState extends ConsumerState<ModuleScreen> {
                   text: all.isEmpty
                       ? m.emptyText
                       : 'Try a different search or filter.',
-                  action: all.isEmpty
+                  action: all.isEmpty && !m.readOnly
                       ? FilledButton.icon(
                           onPressed: () => showRecordForm(context, ref, m),
                           icon: const Icon(Icons.add_rounded),
@@ -133,7 +162,7 @@ class _ModuleScreenState extends ConsumerState<ModuleScreen> {
                 ),
           ],
         ),
-        if (!context.wide)
+        if (!context.wide && !m.readOnly)
           Positioned(
             right: 18,
             bottom: 18,
@@ -152,6 +181,7 @@ class _ModuleScreenState extends ConsumerState<ModuleScreen> {
     bool sel,
     VoidCallback onTap, {
     Color? dot,
+    IconData? icon,
     bool outline = false,
   }) => Padding(
     padding: const EdgeInsets.only(right: 8),
@@ -182,6 +212,16 @@ class _ModuleScreenState extends ConsumerState<ModuleScreen> {
               ),
               const SizedBox(width: 6),
             ],
+            if (icon != null) ...[
+              Icon(
+                icon,
+                size: 15,
+                color: sel
+                    ? Theme.of(context).colorScheme.onPrimary
+                    : context.muted,
+              ),
+              const SizedBox(width: 6),
+            ],
             Text(
               label,
               style: context.tt.labelMedium?.copyWith(
@@ -207,12 +247,16 @@ class _Row extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final done = m.isDone(r);
     final badge = m.badge?.call(r);
+    final marks = m.marks?.call(r) ?? const <Mark>[];
     final sub = m.sub(r);
     final trailing = m.trailing?.call(r);
+    final delta = m.delta?.call(r);
     final sc = K.sideColor(r.side);
     return Dismissible(
       key: ValueKey(r.id),
-      direction: DismissDirection.endToStart,
+      direction: m.readOnly
+          ? DismissDirection.none
+          : DismissDirection.endToStart,
       background: Container(
         alignment: Alignment.centerRight,
         padding: const EdgeInsets.only(right: 24),
@@ -222,6 +266,8 @@ class _Row extends ConsumerWidget {
         ),
         child: const Icon(Icons.delete_outline_rounded, color: Colors.white),
       ),
+      confirmDismiss: (_) =>
+          confirmDelete(context, m.title_(r), note: _deleteNote(m, r)),
       onDismissed: (_) {
         ref.read(repoProvider).remove(m.col, r.id);
         toast(
@@ -233,7 +279,9 @@ class _Row extends ConsumerWidget {
       },
       child: AppCard(
         padding: const EdgeInsets.fromLTRB(14, 12, 16, 12),
-        onTap: () => showRecordForm(context, ref, m, rec: r),
+        onTap: m.readOnly
+            ? null
+            : () => showRecordForm(context, ref, m, rec: r),
         child: Row(
           children: [
             if (m.toggleKey != null)
@@ -241,13 +289,26 @@ class _Row extends ConsumerWidget {
                 padding: const EdgeInsets.only(right: 4),
                 child: Checkbox(
                   value: done,
-                  onChanged: (v) => ref.read(repoProvider).update(m.col, r.id, {
-                    m.toggleKey!: v == true ? m.toggleOn : m.toggleOff,
-                    if (m.toggleKey == 'purchased' &&
-                        v == true &&
-                        r.n('actual') == 0)
-                      'actual': r.n('estimate'),
-                  }),
+                  onChanged: (v) async {
+                    final on = v == true;
+                    double? actual;
+                    final shop = m.id == 'shopping';
+                    // Paying in full needs the real price.
+                    if (shop && on && r.n('actual') <= 0) {
+                      actual = await _askActual(context, r);
+                      if (actual == null) return;
+                    }
+                    await ref.read(repoProvider).update(m.col, r.id, {
+                      m.toggleKey!: on
+                          ? m.toggleOn
+                          // Unticking keeps any advance already recorded.
+                          : shop && r.n('advance') > 0
+                          ? partPaid
+                          : m.toggleOff,
+                      if (shop) 'purchased': on,
+                      'actual': ?actual,
+                    }, before: r);
+                  },
                 ),
               )
             else
@@ -299,6 +360,21 @@ class _Row extends ConsumerWidget {
                       children: [
                         if (m.hasSide) SideChip(r.side, small: true),
                         if (badge != null) Pill(badge.text, badge.color),
+                        for (final k in marks)
+                          Tooltip(
+                            message: k.tooltip,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: k.color.withValues(alpha: .15),
+                                borderRadius: BorderRadius.circular(30),
+                              ),
+                              child: Icon(k.icon, size: 14, color: k.color),
+                            ),
+                          ),
                       ],
                     ),
                   ],
@@ -307,13 +383,132 @@ class _Row extends ConsumerWidget {
             ),
             if (trailing != null) ...[
               const SizedBox(width: 10),
-              Text(trailing, style: context.tt.titleMedium),
+              // Small phones stack the delta so the item name keeps its room.
+              Flex(
+                direction: MediaQuery.sizeOf(context).width < 380
+                    ? Axis.vertical
+                    : Axis.horizontal,
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: MediaQuery.sizeOf(context).width < 380
+                    ? CrossAxisAlignment.end
+                    : CrossAxisAlignment.center,
+                spacing: 4,
+                children: [
+                  if (delta != null) _Delta(delta),
+                  Text(trailing, style: context.tt.titleMedium),
+                ],
+              ),
             ],
           ],
         ),
       ),
     );
   }
+}
+
+/// Small red up / green down marker: how far the actual price is from the
+/// estimate.
+class _Delta extends StatelessWidget {
+  const _Delta(this.value);
+  final double value;
+
+  @override
+  Widget build(BuildContext context) {
+    final over = value > 0;
+    final color = over ? const Color(0xFFC0443C) : const Color(0xFF4E9A6B);
+    final amount = money(value.abs());
+    return Semantics(
+      label: '$amount ${over ? 'over' : 'under'} estimate',
+      excludeSemantics: true,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            over ? Icons.arrow_upward_rounded : Icons.arrow_downward_rounded,
+            size: 12,
+            color: color,
+          ),
+          Text(
+            amount,
+            style: context.tt.labelSmall?.copyWith(
+              color: color,
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Extra warning when a delete also changes a linked record.
+String? _deleteNote(Module m, Rec r) {
+  if ((m.col == 'purchases' && shopPaid(r) > 0) ||
+      (m.col == 'vendors' && vendorExpenseOf(r).n('amount') > 0)) {
+    return 'Its payment will be removed from Expenses too. '
+        'You can undo this right after deleting.';
+  }
+  return null;
+}
+
+/// Asks for the actual price of a shopping item; null if cancelled.
+Future<double?> _askActual(BuildContext context, Rec r) {
+  final est = r.n('estimate');
+  final c = TextEditingController(
+    text: est > 0
+        ? (est == est.roundToDouble() ? est.round().toString() : '$est')
+        : '',
+  );
+  final key = GlobalKey<FormState>();
+  double? parse() => double.tryParse(c.text.replaceAll(',', '').trim());
+  void submit(BuildContext ctx) {
+    if (key.currentState!.validate()) Navigator.pop(ctx, parse());
+  }
+
+  return showDialog<double>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('Actual price'),
+      content: Form(
+        key: key,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'What is the full price of "${r.s('item')}"? It will show as paid in Expenses.',
+            ),
+            const SizedBox(height: 16),
+            TextFormField(
+              controller: c,
+              autofocus: true,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: const InputDecoration(
+                labelText: 'Actual price *',
+                prefixText: '₹ ',
+              ),
+              validator: (_) =>
+                  (parse() ?? 0) > 0 ? null : 'Enter the amount paid',
+              onFieldSubmitted: (_) => submit(ctx),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => submit(ctx),
+          child: const Text('Mark paid'),
+        ),
+      ],
+    ),
+  ).whenComplete(c.dispose);
 }
 
 Future<void> showRecordForm(
@@ -417,12 +612,8 @@ class _FormState extends ConsumerState<_Form> {
           data[f.key] = _v[f.key];
       }
     }
-    // Expense convenience: keep paid in sync with status.
-    if (widget.m.id == 'expenses') {
-      final amt = data['amount'] as double;
-      if (data['status'] == 'Paid' && (data['paid'] as double) == 0)
-        data['paid'] = amt;
-      if (data['status'] == 'Pending') data['paid'] = 0.0;
+    if (widget.m.id == 'shopping') {
+      data['purchased'] = data['status'] == fullyPaid;
     }
     final repo = ref.read(repoProvider);
     final nav = Navigator.of(context);
@@ -430,7 +621,7 @@ class _FormState extends ConsumerState<_Form> {
     // Firestore writes resolve from the local cache instantly, then sync.
     final fut = widget.rec == null
         ? repo.add(widget.m.col, data)
-        : repo.update(widget.m.col, widget.rec!.id, data);
+        : repo.update(widget.m.col, widget.rec!.id, data, before: widget.rec);
     nav.pop();
     msg.hideCurrentSnackBar();
     msg.showSnackBar(
@@ -467,11 +658,18 @@ class _FormState extends ConsumerState<_Form> {
                     IconButton(
                       tooltip: 'Delete',
                       icon: const Icon(Icons.delete_outline_rounded),
-                      onPressed: () {
+                      onPressed: () async {
                         final r = widget.rec!;
                         final repo = ref.read(repoProvider);
                         final msgr = ScaffoldMessenger.of(context);
-                        Navigator.pop(context);
+                        final nav = Navigator.of(context);
+                        final ok = await confirmDelete(
+                          context,
+                          m.title_(r),
+                          note: _deleteNote(m, r),
+                        );
+                        if (!ok) return;
+                        nav.pop();
                         repo.remove(m.col, r.id);
                         msgr.hideCurrentSnackBar();
                         msgr.showSnackBar(
@@ -523,6 +721,24 @@ class _FormState extends ConsumerState<_Form> {
     );
   }
 
+  double _num(String k) =>
+      double.tryParse(_c[k]!.text.replaceAll(',', '').trim()) ?? 0;
+
+  /// Keeps a shopping item's status and amounts consistent.
+  String? _paymentError(String key) {
+    final status = _v['status'];
+    if (key == 'actual' && status == fullyPaid && _num('actual') <= 0) {
+      return 'Enter the amount paid';
+    }
+    if (key == 'advance' && status == partPaid) {
+      final price = _num('actual') > 0 ? _num('actual') : _num('estimate');
+      if (_num('advance') <= 0) return 'Enter the advance paid';
+      if (price <= 0) return 'Add an estimated or actual price first';
+      if (_num('advance') >= price) return 'Covers the price: choose Paid';
+    }
+    return null;
+  }
+
   Widget _field(Field f) {
     switch (f.type) {
       case FT.text || FT.multiline:
@@ -540,18 +756,48 @@ class _FormState extends ConsumerState<_Form> {
         return TextFormField(
           controller: _c[f.key],
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          // Typing an advance on an unbought item makes it partially paid;
+          // the status dropdown stays in charge otherwise.
+          onChanged: f.key == 'advance'
+              ? (v) {
+                  if (v.trim().isEmpty) return;
+                  if (_v['status'] == toBuy) {
+                    setState(() => _v['status'] = partPaid);
+                  } else if (_v['status'] == 'Shortlisted') {
+                    setState(() => _v['status'] = 'Booked');
+                  }
+                }
+              : null,
           decoration: InputDecoration(
             labelText: f.label + (f.req ? ' *' : ''),
             prefixText: f.type == FT.money ? '₹ ' : null,
           ),
           validator: (v) {
             final t = (v ?? '').replaceAll(',', '').trim();
+            if (widget.m.id == 'vendors') {
+              if (f.key == 'quote' &&
+                  _v['status'] == fullyPaid &&
+                  _num('quote') <= 0) {
+                return 'Enter the amount paid';
+              }
+              if (f.key == 'advance' &&
+                  _v['status'] == 'Shortlisted' &&
+                  _num('advance') > 0) {
+                return 'Advance paid: set status to Booked';
+              }
+            }
+            if (widget.m.id == 'shopping') {
+              final error = _paymentError(f.key);
+              if (error != null) return error;
+            }
             if (t.isEmpty) return f.req ? 'Required' : null;
             return double.tryParse(t) == null ? 'Enter a number' : null;
           },
         );
       case FT.select:
         return DropdownButtonFormField<String>(
+          // Rebuild when the value is changed from another field.
+          key: ValueKey('${f.key}:${_v[f.key]}'),
           initialValue: f.options.contains(_v[f.key])
               ? _v[f.key] as String
               : null,
@@ -559,7 +805,10 @@ class _FormState extends ConsumerState<_Form> {
             for (final o in f.options)
               DropdownMenuItem(value: o, child: Text(o)),
           ],
-          onChanged: (v) => setState(() => _v[f.key] = v),
+          onChanged: (v) => setState(() {
+            _v[f.key] = v;
+            if (widget.m.id == 'shopping' && v == toBuy) _c['advance']!.clear();
+          }),
           decoration: InputDecoration(labelText: f.label),
           borderRadius: BorderRadius.circular(16),
           dropdownColor: context.card,
