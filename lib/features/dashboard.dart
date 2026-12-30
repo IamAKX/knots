@@ -367,7 +367,7 @@ class _CountdownState extends State<Countdown> {
                   children: [
                     FittedBox(
                       fit: BoxFit.scaleDown,
-                      child: Text(
+                      child: _SlidingNumber(
                         parts[i].$1,
                         style: context.tt.headlineLarge?.copyWith(
                           color: gold,
@@ -389,6 +389,52 @@ class _CountdownState extends State<Countdown> {
           ],
         ],
       ),
+    );
+  }
+}
+
+/// A number whose changed digits slide down: the new digit drops in from above
+/// while the old one leaves below.
+class _SlidingNumber extends StatelessWidget {
+  const _SlidingNumber(this.text, {this.style});
+  final String text;
+  final TextStyle? style;
+
+  static const _curve = Curves.easeOutCubic;
+
+  @override
+  Widget build(BuildContext context) {
+    final still = MediaQuery.disableAnimationsOf(context);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (var i = 0; i < text.length; i++)
+          ClipRect(
+            // Keyed from the right, so units stay units when 100 becomes 99.
+            key: ValueKey(text.length - i),
+            child: AnimatedSwitcher(
+              duration: still
+                  ? Duration.zero
+                  : const Duration(milliseconds: 450),
+              switchInCurve: _curve,
+              switchOutCurve: _curve.flipped,
+              transitionBuilder: (child, a) => AnimatedBuilder(
+                animation: a,
+                child: child,
+                builder: (_, child) => FractionalTranslation(
+                  translation: Offset(
+                    0,
+                    a.status == AnimationStatus.reverse
+                        ? 1 - a.value
+                        : a.value - 1,
+                  ),
+                  child: child,
+                ),
+              ),
+              child: Text(text[i], key: ValueKey(text[i]), style: style),
+            ),
+          ),
+      ],
     );
   }
 }
