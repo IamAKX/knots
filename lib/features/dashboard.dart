@@ -116,6 +116,14 @@ class DashboardPage extends ConsumerWidget {
             ),
           ],
         ),
+        SectionTitle(
+          'Shopping prices',
+          trailing: TextButton(
+            onPressed: () => context.go('/shopping'),
+            child: const Text('See items'),
+          ),
+        ),
+        ShoppingPriceCard(listOf(ref, 'purchases')),
         const SectionTitle('Spending'),
         Tiles(
           min: 320,
@@ -416,6 +424,101 @@ class _Hero extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// Total estimated vs actual shopping price: red when over, green when under.
+class ShoppingPriceCard extends StatelessWidget {
+  const ShoppingPriceCard(this.items, {super.key});
+  final List<Rec> items;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = shopTotals(items);
+    final muted = context.tt.bodySmall?.copyWith(color: context.muted);
+    if (t.compared == 0) {
+      return AppCard(
+        child: Text(
+          t.listed > 0
+              ? 'Estimated ${money(t.listed)} in total. Add actual prices to '
+                    'see if you are over or under.'
+              : 'Add estimated and actual prices to your shopping items to '
+                    'compare them here.',
+          style: context.tt.bodyMedium?.copyWith(color: context.muted),
+        ),
+      );
+    }
+    final diff = t.actual - t.estimated;
+    final color = diff > 0
+        ? const Color(0xFFC0443C)
+        : diff < 0
+        ? const Color(0xFF4E9A6B)
+        : context.muted;
+    final pct = (diff.abs() / t.estimated * 100).round();
+    Widget figure(String label, double v, [Color? c]) => Expanded(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: muted),
+          const SizedBox(height: 4),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              money(v),
+              style: context.tt.headlineSmall?.copyWith(color: c),
+            ),
+          ),
+        ],
+      ),
+    );
+    return AppCard(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              figure('Estimated', t.estimated),
+              const SizedBox(width: 16),
+              figure('Actual', t.actual, diff == 0 ? null : color),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              if (diff != 0) ...[
+                Icon(
+                  diff > 0
+                      ? Icons.arrow_upward_rounded
+                      : Icons.arrow_downward_rounded,
+                  size: 18,
+                  color: color,
+                ),
+                const SizedBox(width: 4),
+              ],
+              Expanded(
+                child: Text(
+                  diff == 0
+                      ? 'Exactly on estimate'
+                      : '${money(diff.abs())} '
+                            '${diff > 0 ? 'over' : 'under'} estimate'
+                            '${pct > 0 ? ' ($pct%)' : ''}',
+                  style: context.tt.titleSmall?.copyWith(color: color),
+                ),
+              ),
+            ],
+          ),
+          if (t.compared < items.length) ...[
+            const SizedBox(height: 6),
+            Text(
+              'Compares the ${t.compared} of ${items.length} items with both '
+              'prices. Whole list estimate: ${money(t.listed)}.',
+              style: muted,
+            ),
+          ],
+        ],
       ),
     );
   }

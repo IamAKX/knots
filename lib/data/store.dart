@@ -122,6 +122,29 @@ double? shopDelta(Rec r) {
   return est > 0 && act > 0 && est != act ? act - est : null;
 }
 
+/// Shopping totals over the items that have both prices, so the two sums are
+/// comparable. [listed] is the estimate of the whole list.
+({double estimated, double actual, double listed, int compared}) shopTotals(
+  Iterable<Rec> items,
+) {
+  var estimated = 0.0, actual = 0.0, listed = 0.0, compared = 0;
+  for (final r in items) {
+    final est = r.n('estimate'), act = r.n('actual');
+    listed += est;
+    if (est > 0 && act > 0) {
+      estimated += est;
+      actual += act;
+      compared++;
+    }
+  }
+  return (
+    estimated: estimated,
+    actual: actual,
+    listed: listed,
+    compared: compared,
+  );
+}
+
 /// Money paid so far on a shopping item.
 double shopPaid(Rec r) => switch (shopStatus(r)) {
   fullyPaid => shopPrice(r),

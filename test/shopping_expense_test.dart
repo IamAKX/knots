@@ -46,6 +46,17 @@ void main() {
     expect(shopDelta(item({'actual': 900})), null);
   });
 
+  test('shopping totals compare only items with both prices', () {
+    final t = shopTotals([
+      item({'estimate': 900, 'actual': 1000}),
+      item({'estimate': 500, 'actual': 300}),
+      item({'estimate': 700}),
+      item({'actual': 50}),
+    ]);
+    expect(t, (estimated: 1400.0, actual: 1300.0, listed: 2100.0, compared: 2));
+    expect(shopTotals([]).compared, 0);
+  });
+
   test('items saved before statuses existed', () {
     check({'purchased': true, 'actual': 500}, fullyPaid, 500, 500);
     check({'purchased': false, 'estimate': 500}, 'Pending', 500, 0);
