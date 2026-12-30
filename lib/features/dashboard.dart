@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -72,14 +74,13 @@ class DashboardPage extends ConsumerWidget {
         ),
       );
 
-    final days = wed?.dt('date')?.difference(DateTime.now()).inDays;
     final me = session?.name.isNotEmpty == true ? session!.name : null;
 
     return PageFrame(
       title: me == null ? 'Overview' : 'Hello, $me',
       subtitle: 'Here is where your wedding stands today',
       children: [
-        _Hero(wed: wed, days: days, total: total, spent: spent),
+        _Hero(wed: wed, total: total, spent: spent),
         const SizedBox(height: 14),
         _QuickActions(ref: ref),
         const SizedBox(height: 18),
@@ -289,15 +290,112 @@ class DashboardPage extends ConsumerWidget {
   }
 }
 
+/// Live days / hours / minutes / seconds until the wedding day begins.
+class Countdown extends StatefulWidget {
+  const Countdown(this.date, {super.key, this.now = DateTime.now});
+  final DateTime date;
+  final DateTime Function() now;
+
+  @override
+  State<Countdown> createState() => _CountdownState();
+}
+
+class _CountdownState extends State<Countdown> {
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _schedule();
+  }
+
+  /// Ticks just after each clock second, so no second is skipped or repeated.
+  void _schedule() {
+    _timer = Timer(Duration(milliseconds: 1005 - widget.now().millisecond), () {
+      setState(() {});
+      _schedule();
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const gold = Color(0xFFE3C58A);
+    final now = widget.now();
+    // The saved date can carry a time of day; count to the start of that day.
+    final d = widget.date;
+    final day = DateTime(d.year, d.month, d.day);
+    final left = day.difference(now);
+    if (left <= Duration.zero) {
+      final today = DateTime(now.year, now.month, now.day) == day;
+      return Text(
+        today ? 'Today is the day!' : 'Married',
+        style: context.tt.displayMedium?.copyWith(color: gold),
+      );
+    }
+    final h = left.inHours % 24, m = left.inMinutes % 60;
+    String two(int v) => v.toString().padLeft(2, '0');
+    final parts = [
+      ('${left.inDays}', 'Days'),
+      (two(h), 'Hours'),
+      (two(m), 'Mins'),
+      (two(left.inSeconds % 60), 'Secs'),
+    ];
+    return Semantics(
+      label: '${left.inDays} days, $h hours and $m minutes to go',
+      excludeSemantics: true,
+      child: Row(
+        children: [
+          for (var i = 0; i < parts.length; i++) ...[
+            if (i > 0) const SizedBox(width: 8),
+            Expanded(
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 4,
+                  vertical: 10,
+                ),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: .07),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Column(
+                  children: [
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        parts[i].$1,
+                        style: context.tt.headlineLarge?.copyWith(
+                          color: gold,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      parts[i].$2,
+                      style: context.tt.bodySmall?.copyWith(
+                        color: Colors.white70,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
 class _Hero extends StatelessWidget {
-  const _Hero({
-    required this.wed,
-    required this.days,
-    required this.total,
-    required this.spent,
-  });
+  const _Hero({required this.wed, required this.total, required this.spent});
   final Rec? wed;
-  final int? days;
   final double total, spent;
 
   @override
@@ -331,26 +429,7 @@ class _Hero extends StatelessWidget {
         ),
       ],
     );
-    final count = Column(
-      crossAxisAlignment: wide
-          ? CrossAxisAlignment.end
-          : CrossAxisAlignment.start,
-      children: [
-        Text(
-          days == null ? '—' : (days! < 0 ? 'Married' : '${days!}'),
-          style: context.tt.displayLarge?.copyWith(
-            color: gold,
-            fontSize: wide ? 64 : 52,
-          ),
-        ),
-        Text(
-          days == null || days! < 0
-              ? ''
-              : (days == 1 ? 'day to go' : 'days to go'),
-          style: context.tt.bodyMedium?.copyWith(color: Colors.white70),
-        ),
-      ],
-    );
+    final date = wed?.dt('date');
     return ClipRRect(
       borderRadius: BorderRadius.circular(28),
       child: Container(
@@ -391,18 +470,27 @@ class _Hero extends StatelessWidget {
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                wide
-                    ? Row(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          Expanded(child: names),
-                          count,
-                        ],
-                      )
-                    : Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [names, const SizedBox(height: 18), count],
-                      ),
+                LayoutBuilder(
+                  builder: (_, box) => date == null
+                      ? names
+                      : box.maxWidth >= 620
+                      ? Row(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Expanded(child: names),
+                            const SizedBox(width: 24),
+                            SizedBox(width: 312, child: Countdown(date)),
+                          ],
+                        )
+                      : Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            names,
+                            const SizedBox(height: 18),
+                            Countdown(date),
+                          ],
+                        ),
+                ),
                 const SizedBox(height: 24),
                 ClipRRect(
                   borderRadius: BorderRadius.circular(8),
