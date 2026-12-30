@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'core/safe_area.dart';
 import 'core/theme.dart';
 import 'core/ui.dart';
 import 'data/store.dart';
@@ -53,8 +54,10 @@ final routerProvider = Provider<GoRouter>((ref) {
   ref.listen(sessionProvider, (_, n) => auth.value = n);
   ref.onDispose(auth.dispose);
 
-  GoRoute r(String path, Widget Function() w) =>
-      GoRoute(path: path, pageBuilder: (c, s) => _fade(s, w()));
+  GoRoute r(String path, Widget Function() w) => GoRoute(
+    path: path,
+    pageBuilder: (c, s) => NoTransitionPage(key: s.pageKey, child: w()),
+  );
 
   return GoRouter(
     refreshListenable: auth,
@@ -70,20 +73,27 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/welcome',
         pageBuilder: (c, s) => _fade(s, const WelcomePage()),
       ),
-      ShellRoute(
-        builder: (c, s, child) => Shell(child: child),
-        routes: [
-          r('/', () => const _Lazy()),
-          r('/expenses', () => ModuleScreen(mod.expenses)),
-          r('/budget', () => const BudgetScreen()),
-          r('/tasks', () => ModuleScreen(mod.tasks)),
-          r('/guests', () => ModuleScreen(mod.guests)),
-          r('/food', () => ModuleScreen(mod.menu)),
-          r('/gifts', () => ModuleScreen(mod.gifts)),
-          r('/vendors', () => ModuleScreen(mod.vendors)),
-          r('/shopping', () => ModuleScreen(mod.purchases)),
-          r('/more', () => const MorePage()),
-          r('/settings', () => const SettingsPage()),
+      // One branch per bottom tab. Visited tabs stay built, so switching back
+      // is instant and keeps the scroll position.
+      StatefulShellRoute.indexedStack(
+        builder: (c, s, child) => Shell(loc: s.uri.path, child: child),
+        branches: [
+          for (final routes in [
+            [r('/', () => const _Lazy())],
+            [r('/expenses', () => ModuleScreen(mod.expenses))],
+            [r('/tasks', () => ModuleScreen(mod.tasks))],
+            [r('/guests', () => ModuleScreen(mod.guests))],
+            [
+              r('/more', () => const MorePage()),
+              r('/budget', () => const BudgetScreen()),
+              r('/food', () => ModuleScreen(mod.menu)),
+              r('/gifts', () => ModuleScreen(mod.gifts)),
+              r('/vendors', () => ModuleScreen(mod.vendors)),
+              r('/shopping', () => ModuleScreen(mod.purchases)),
+              r('/settings', () => const SettingsPage()),
+            ],
+          ])
+            StatefulShellBranch(routes: routes),
         ],
       ),
     ],
@@ -127,5 +137,6 @@ class KnotsApp extends ConsumerWidget {
     darkTheme: buildTheme(Brightness.dark),
     themeMode: ref.watch(themeProvider),
     routerConfig: ref.watch(routerProvider),
+    builder: (_, child) => WebSafeArea(child: child!),
   );
 }

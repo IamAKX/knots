@@ -304,9 +304,11 @@ class _CountdownState extends State<Countdown> {
   Timer? _timer;
 
   @override
-  void initState() {
-    super.initState();
-    _schedule();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Stand still while another tab is showing.
+    _timer?.cancel();
+    if (TickerMode.valuesOf(context).enabled) _schedule();
   }
 
   /// Ticks just after each clock second, so no second is skipped or repeated.
@@ -340,6 +342,8 @@ class _CountdownState extends State<Countdown> {
     }
     final h = left.inHours % 24, m = left.inMinutes % 60;
     String two(int v) => v.toString().padLeft(2, '0');
+    // Under an open form or dialog, tick without sliding to keep typing smooth.
+    final slide = ModalRoute.isCurrentOf(context) ?? true;
     final parts = [
       ('${left.inDays}', 'Days'),
       (two(h), 'Hours'),
@@ -369,6 +373,7 @@ class _CountdownState extends State<Countdown> {
                       fit: BoxFit.scaleDown,
                       child: _SlidingNumber(
                         parts[i].$1,
+                        slide: slide,
                         style: context.tt.headlineLarge?.copyWith(
                           color: gold,
                           fontFeatures: const [FontFeature.tabularFigures()],
@@ -396,15 +401,16 @@ class _CountdownState extends State<Countdown> {
 /// A number whose changed digits slide down: the new digit drops in from above
 /// while the old one leaves below.
 class _SlidingNumber extends StatelessWidget {
-  const _SlidingNumber(this.text, {this.style});
+  const _SlidingNumber(this.text, {this.slide = true, this.style});
   final String text;
+  final bool slide;
   final TextStyle? style;
 
   static const _curve = Curves.easeOutCubic;
 
   @override
   Widget build(BuildContext context) {
-    final still = MediaQuery.disableAnimationsOf(context);
+    final still = !slide || MediaQuery.disableAnimationsOf(context);
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -415,7 +421,7 @@ class _SlidingNumber extends StatelessWidget {
             child: AnimatedSwitcher(
               duration: still
                   ? Duration.zero
-                  : const Duration(milliseconds: 450),
+                  : const Duration(milliseconds: 300),
               switchInCurve: _curve,
               switchOutCurve: _curve.flipped,
               transitionBuilder: (child, a) => AnimatedBuilder(

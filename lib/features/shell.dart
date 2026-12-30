@@ -62,22 +62,24 @@ const navItems = [
 const _mobileMain = ['/', '/expenses', '/tasks', '/guests'];
 
 class Shell extends StatelessWidget {
-  const Shell({super.key, required this.child});
+  const Shell({super.key, required this.loc, required this.child});
+  final String loc;
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
-    final loc = GoRouterState.of(context).matchedLocation;
     final w = MediaQuery.sizeOf(context).width;
 
     if (w >= 720) {
       final expanded = w >= 1080;
       return Scaffold(
-        body: Row(
-          children: [
-            _Sidebar(loc: loc, expanded: expanded),
-            Expanded(child: ClipRect(child: child)),
-          ],
+        body: SafeArea(
+          child: Row(
+            children: [
+              _Sidebar(loc: loc, expanded: expanded),
+              Expanded(child: ClipRect(child: child)),
+            ],
+          ),
         ),
       );
     }
