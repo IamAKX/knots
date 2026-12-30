@@ -18,7 +18,7 @@
     ],
     "headers": [
       {
-        "source": "**/*.@(js|json|html)",
+        "source": "**/*.@(js|json|html|otf|ttf)",
         "headers": [
           {
             "key": "Cache-Control",
@@ -27,7 +27,7 @@
         ]
       },
       {
-        "source": "**/*.@(woff2|ttf|otf|png|svg|ico|webp|wasm)",
+        "source": "**/*.@(woff2|png|svg|ico|webp|wasm)",
         "headers": [
           {
             "key": "Cache-Control",

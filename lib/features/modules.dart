@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -31,6 +33,22 @@ class Stat {
   final Color? color;
 }
 
+/// A small icon shown on a list tile (e.g. "needs accommodation").
+class Mark {
+  const Mark(this.icon, this.tooltip, this.color);
+  final IconData icon;
+  final String tooltip;
+  final Color color;
+}
+
+/// An on/off filter chip that narrows the list with [test].
+class Toggle {
+  const Toggle(this.label, this.icon, this.test);
+  final String label;
+  final IconData icon;
+  final bool Function(Rec) test;
+}
+
 class Badge {
   const Badge(this.text, this.color);
   final String text;
@@ -49,7 +67,11 @@ class Module {
     required this.title_,
     required this.sub,
     this.trailing,
+    this.delta,
     this.badge,
+    this.marks,
+    this.toggles = const [],
+    this.countLabel,
     this.stats,
     this.filterKey,
     this.filterOptions = const [],
@@ -59,6 +81,7 @@ class Module {
     this.addLabel = 'Add',
     this.emptyText = 'Tap the button to add your first one.',
     this.hasSide = true,
+    this.readOnly = false,
   });
   final String id, title, subtitle, col, addLabel, emptyText;
   final IconData icon;
@@ -66,7 +89,13 @@ class Module {
   final String Function(Rec) title_;
   final String Function(Rec) sub;
   final String Function(Rec)? trailing;
+  // Over (+) or under (-) the estimate, shown beside trailing.
+  final double? Function(Rec)? delta;
   final Badge? Function(Rec)? badge;
+  final List<Mark> Function(Rec)? marks;
+  final List<Toggle> toggles;
+  // Summary line above the list, given the filtered records.
+  final String Function(List<Rec>)? countLabel;
   final List<Stat> Function(WidgetRef, List<Rec>)? stats;
   final String? filterKey;
   final List<String> filterOptions;
@@ -74,6 +103,7 @@ class Module {
   final String? toggleKey;
   final dynamic toggleOn, toggleOff;
   final bool hasSide;
+  final bool readOnly; // no add, edit or delete
 
   bool isDone(Rec r) => toggleKey != null && r.d[toggleKey] == toggleOn;
 }
@@ -105,7 +135,7 @@ const events = [
 
 Color statusColor(String s) => switch (s) {
   'Paid' || 'Done' || 'Confirmed' || 'Booked' => const Color(0xFF4E9A6B),
-  'Partial' ||
+  'Partially paid' ||
   'In progress' ||
   'Invited' ||
   'Shortlisted' => const Color(0xFFD19A3F),
@@ -119,37 +149,26 @@ double _sum(Iterable<Rec> l, String k) => l.fold(0.0, (a, r) => a + r.n(k));
 final expenses = Module(
   id: 'expenses',
   title: 'Expenses',
-  subtitle: 'Every rupee, tagged to a side',
+  subtitle: 'From shopping and vendors · view only',
   icon: Icons.receipt_long_rounded,
   col: 'expenses',
-  addLabel: 'Add expense',
-  emptyText: 'Log your first payment to start tracking spending.',
+  readOnly: true,
+  emptyText: 'Add shopping items or book a vendor and they will show up here.',
+  // Only used as CSV export columns.
   fields: const [
-    Field('title', 'What was it for?', FT.text, req: true),
-    Field('amount', 'Total amount', FT.money, req: true),
-    Field('paid', 'Amount paid so far', FT.money),
-    Field('category', 'Category', FT.select, options: categories, def: 'Misc'),
-    Field('side', 'Paid by', FT.side),
-    Field(
-      'status',
-      'Status',
-      FT.select,
-      options: ['Paid', 'Partial', 'Pending'],
-      def: 'Paid',
-    ),
-    Field('date', 'Date', FT.date),
-    Field(
-      'mode',
-      'Payment mode',
-      FT.select,
-      options: ['UPI', 'Cash', 'Card', 'Bank'],
-    ),
+    Field('title', 'Item', FT.text),
+    Field('amount', 'Total amount', FT.money),
+    Field('paid', 'Amount paid', FT.money),
+    Field('category', 'Category', FT.text),
+    Field('side', 'Buying side', FT.side),
+    Field('status', 'Status', FT.text),
+    Field('date', 'First paid on', FT.date),
     Field('vendor', 'Vendor', FT.text),
-    Field('notes', 'Notes', FT.multiline),
   ],
   title_: (r) => r.s('title'),
   sub: (r) => [
     r.s('category'),
+    if (r.s('status') == partPaid) 'Paid ${money(r.n('paid'))}',
     if (r.dt('date') != null) dateShort(r.dt('date')!),
   ].where((e) => e.isNotEmpty).join(' · '),
   trailing: (r) => money(r.n('amount')),
@@ -157,7 +176,7 @@ final expenses = Module(
       ? null
       : Badge(r.s('status'), statusColor(r.s('status'))),
   filterKey: 'status',
-  filterOptions: const ['Paid', 'Partial', 'Pending'],
+  filterOptions: const ['Paid', partPaid, 'Pending'],
   stats: (ref, l) => [
     Stat(
       'Total',
@@ -269,15 +288,23 @@ final purchases = Module(
   col: 'purchases',
   addLabel: 'Add item',
   emptyText: 'List what you need to buy.',
-  toggleKey: 'purchased',
-  toggleOn: true,
-  toggleOff: false,
+  toggleKey: 'status',
+  toggleOn: fullyPaid,
+  toggleOff: toBuy,
   fields: const [
     Field('item', 'Item', FT.text, req: true),
     Field('category', 'Category', FT.select, options: categories, def: 'Misc'),
     Field('qty', 'Quantity', FT.number, def: 1),
     Field('estimate', 'Estimated price', FT.money),
     Field('actual', 'Actual price', FT.money),
+    Field('advance', 'Advance paid', FT.money),
+    Field(
+      'status',
+      'Status',
+      FT.select,
+      options: [toBuy, partPaid, fullyPaid],
+      def: toBuy,
+    ),
     Field('store', 'Store / vendor', FT.text),
     Field('side', 'Buying side', FT.side),
     Field(
@@ -287,31 +314,37 @@ final purchases = Module(
       options: ['Low', 'Medium', 'High'],
       def: 'Medium',
     ),
-    Field('purchased', 'Already purchased', FT.bool),
   ],
   title_: (r) => r.s('item'),
   sub: (r) => [
     r.s('category'),
     if (r.n('qty') > 1) '× ${r.n('qty').round()}',
+    if (shopStatus(r) == partPaid) 'Advance ${money(r.n('advance'))}',
   ].where((e) => e.isNotEmpty).join(' · '),
-  trailing: (r) => money(r.n('actual') > 0 ? r.n('actual') : r.n('estimate')),
-  badge: (r) =>
-      r.b('purchased') ? const Badge('Bought', Color(0xFF4E9A6B)) : null,
+  trailing: (r) => money(shopPrice(r)),
+  delta: shopDelta,
+  badge: (r) => Badge(shopStatus(r), statusColor(shopStatus(r))),
   stats: (ref, l) => [
     Stat('Estimated', moneyShort(_sum(l, 'estimate')), Icons.calculate_rounded),
     Stat(
       'Spent',
-      moneyShort(_sum(l, 'actual')),
+      moneyShort(l.fold(0.0, (a, r) => a + shopPaid(r))),
       Icons.payments_rounded,
       const Color(0xFF4E9A6B),
     ),
     Stat(
-      'Bought',
-      '${l.where((r) => r.b('purchased')).length}/${l.length}',
+      'Fully paid',
+      '${l.where((r) => shopStatus(r) == fullyPaid).length}/${l.length}',
       Icons.inventory_2_rounded,
     ),
   ],
 );
+
+const _stayColor = Color(0xFF5B7DB1);
+
+/// People in a set of guest entries (adults + kids).
+int _head(Iterable<Rec> x) =>
+    x.fold(0, (a, r) => a + r.n('adults').round() + r.n('kids').round());
 
 final guests = Module(
   id: 'guests',
@@ -368,11 +401,20 @@ final guests = Module(
   badge: (r) => r.s('status').isEmpty
       ? null
       : Badge(r.s('status'), statusColor(r.s('status'))),
+  marks: (r) => [
+    if (r.b('stay'))
+      const Mark(Icons.hotel_rounded, 'Needs accommodation', _stayColor),
+  ],
   filterKey: 'status',
   filterOptions: const ['Not invited', 'Invited', 'Confirmed', 'Declined'],
+  toggles: [Toggle('Needs stay', Icons.hotel_rounded, (r) => r.b('stay'))],
+  countLabel: (l) {
+    final n = _head(l);
+    return '${l.length} ${l.length == 1 ? 'guest' : 'guests'} · '
+        '$n ${n == 1 ? 'person' : 'people'}';
+  },
   stats: (ref, l) {
-    int head(Iterable<Rec> x) =>
-        x.fold(0, (a, r) => a + r.n('adults').round() + r.n('kids').round());
+    const head = _head;
     return [
       Stat('Headcount', '${head(l)}', Icons.people_alt_rounded),
       Stat(
@@ -386,6 +428,12 @@ final guests = Module(
         '${head(l.where((r) => r.s('status') == 'Invited'))}',
         Icons.mark_email_unread_rounded,
         const Color(0xFFD19A3F),
+      ),
+      Stat(
+        'Need stay',
+        '${head(l.where((r) => r.b('stay')))}',
+        Icons.hotel_rounded,
+        _stayColor,
       ),
     ];
   },
@@ -541,7 +589,7 @@ final vendors = Module(
   title_: (r) => r.s('name'),
   sub: (r) => [
     r.s('category'),
-    'Balance ${moneyShort(r.n('quote') - r.n('advance'))}',
+    'Balance ${moneyShort(max(r.n('quote') - vendorPaid(r), 0))}',
   ].where((e) => e.isNotEmpty).join(' · '),
   trailing: (r) => money(r.n('quote')),
   badge: (r) => r.s('status').isEmpty
@@ -556,14 +604,16 @@ final vendors = Module(
       Icons.request_quote_rounded,
     ),
     Stat(
-      'Advances paid',
-      moneyShort(_sum(l, 'advance')),
+      'Paid so far',
+      moneyShort(l.fold(0.0, (a, r) => a + vendorPaid(r))),
       Icons.check_circle_rounded,
       const Color(0xFF4E9A6B),
     ),
     Stat(
       'Balance',
-      moneyShort(_sum(l, 'quote') - _sum(l, 'advance')),
+      moneyShort(
+        l.fold(0.0, (a, r) => a + max(r.n('quote') - vendorPaid(r), 0)),
+      ),
       Icons.schedule_rounded,
       const Color(0xFFD19A3F),
     ),

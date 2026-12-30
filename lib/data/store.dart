@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// A Firestore record: id + raw map with typed helpers.
@@ -100,16 +101,121 @@ final weddingProvider = StreamProvider<Rec?>((ref) {
       .map((d) => d.exists ? Rec(d.id, d.data()!) : null);
 });
 
-/// Live list of a sub-collection, newest first.
-final colProvider = StreamProvider.family<List<Rec>, String>((ref, col) {
-  final s = ref.watch(sessionProvider);
-  if (s == null) return const Stream.empty();
-  return _wref(s.weddingId).collection(col).limit(1000).snapshots().map((q) {
-    final l = q.docs.map((d) => Rec(d.id, d.data())).toList();
-    l.sort((a, b) => b.created.compareTo(a.created));
-    return l;
+const toBuy = 'To be purchased';
+const partPaid = 'Partially paid';
+const fullyPaid = 'Paid';
+
+/// Payment status of a shopping item. Items saved before statuses existed only
+/// have the "purchased" flag.
+String shopStatus(Rec r) {
+  if (r.s('status').isNotEmpty) return r.s('status');
+  if (r.b('purchased')) return fullyPaid;
+  return r.n('advance') > 0 ? partPaid : toBuy;
+}
+
+/// Actual price once known, otherwise the estimate.
+double shopPrice(Rec r) => r.n('actual') > 0 ? r.n('actual') : r.n('estimate');
+
+/// Actual minus estimated price; null unless both are known and differ.
+double? shopDelta(Rec r) {
+  final est = r.n('estimate'), act = r.n('actual');
+  return est > 0 && act > 0 && est != act ? act - est : null;
+}
+
+/// Money paid so far on a shopping item.
+double shopPaid(Rec r) => switch (shopStatus(r)) {
+  fullyPaid => shopPrice(r),
+  partPaid => r.n('advance'),
+  _ => 0,
+};
+
+/// The read-only expense line for a shopping item.
+Rec expenseOf(Rec r) {
+  final status = shopStatus(r);
+  final paid = shopPaid(r);
+  return Rec(r.id, {
+    'title': r.s('item'),
+    'amount': max(shopPrice(r), paid),
+    'paid': paid,
+    'status': status == toBuy ? 'Pending' : status,
+    'category': r.s('category').isEmpty ? 'Misc' : r.s('category'),
+    'side': r.side,
+    'vendor': r.s('store'),
+    'date': paid > 0 ? r.d['paidOn'] ?? r.d['createdAt'] : null,
+    'createdAt': r.d['createdAt'],
   });
-});
+}
+
+/// Money paid so far to a vendor. Shortlisted vendors are not committed yet.
+double vendorPaid(Rec r) => switch (r.s('status')) {
+  fullyPaid => max(r.n('quote'), r.n('advance')),
+  'Booked' => r.n('advance'),
+  _ => 0,
+};
+
+/// The read-only expense line for a booked or paid vendor.
+Rec vendorExpenseOf(Rec r) {
+  final paid = vendorPaid(r);
+  final total = max(r.n('quote'), paid);
+  return Rec(r.id, {
+    'title': r.s('name'),
+    'amount': total,
+    'paid': paid,
+    'status': r.s('status') == fullyPaid || (total > 0 && paid >= total)
+        ? fullyPaid
+        : paid > 0
+        ? partPaid
+        : 'Pending',
+    'category': r.s('category').isEmpty ? 'Misc' : r.s('category'),
+    'side': r.side,
+    'vendor': r.s('name'),
+    'date': paid > 0 ? r.d['paidOn'] ?? r.d['createdAt'] : null,
+    'createdAt': r.d['createdAt'],
+  });
+}
+
+/// All expense lines: every shopping item plus every committed vendor.
+List<Rec> buildExpenses(List<Rec> purchases, List<Rec> vendors) => [
+  ...purchases.map(expenseOf),
+  for (final v in vendors)
+    if (v.s('status') == 'Booked' || v.s('status') == fullyPaid)
+      vendorExpenseOf(v),
+]..sort((a, b) => b.created.compareTo(a.created));
+
+/// Money paid on a shopping item or vendor record.
+double _paidOn(String col, Rec r) => switch (col) {
+  'purchases' => shopPaid(r),
+  'vendors' => vendorPaid(r),
+  _ => 0,
+};
+
+/// Live list of a sub-collection, newest first. Expenses are not stored: they
+/// are derived from shopping and vendors, so they always agree.
+final StreamProviderFamily<List<Rec>, String> colProvider =
+    StreamProvider.family<List<Rec>, String>((ref, col) {
+      final s = ref.watch(sessionProvider);
+      if (s == null) return const Stream.empty();
+      if (col == 'expenses') {
+        final p = ref.watch(colProvider('purchases')).value;
+        final v = ref.watch(colProvider('vendors')).value;
+        if (p == null || v == null) return const Stream.empty();
+        return Stream.value(buildExpenses(p, v));
+      }
+      return _wref(s.weddingId)
+          .collection(col)
+          .limit(1000)
+          .snapshots()
+          .map((q) {
+            var l = q.docs.map((d) => Rec(d.id, d.data())).toList();
+            l.sort((a, b) => b.created.compareTo(a.created));
+            if (col == 'purchases') {
+              l = [
+                for (final r in l) Rec(r.id, {...r.d, 'status': shopStatus(r)}),
+              ];
+            }
+            return l;
+          });
+    });
 
 List<Rec> listOf(WidgetRef ref, String col) =>
     ref.watch(colProvider(col)).value ?? const [];
@@ -178,18 +284,35 @@ class Repo {
   Future<void> updateWedding(Map<String, dynamic> data) =>
       _wref(_s.weddingId).update(data);
 
-  Future<void> add(String col, Map<String, dynamic> data) => _c(col).add({
+  /// Adds a record and returns its id (generated locally, so it's known
+  /// before the write reaches the server).
+  Future<String> add(String col, Map<String, dynamic> data) async {
+    final doc = _c(col).doc();
+    await doc.set({
+      ...data,
+      if (_paidOn(col, Rec(doc.id, data)) > 0) 'paidOn': Timestamp.now(),
+      'createdBy': _s.name,
+      'createdBySide': _s.side,
+      'createdAt': FieldValue.serverTimestamp(),
+      'updatedAt': FieldValue.serverTimestamp(),
+    });
+    return doc.id;
+  }
+
+  Future<void> update(
+    String col,
+    String id,
+    Map<String, dynamic> data, {
+    Rec? before,
+  }) => _c(col).doc(id).update({
     ...data,
-    'createdBy': _s.name,
-    'createdBySide': _s.side,
-    'createdAt': FieldValue.serverTimestamp(),
+    // Date of the first payment, used for "Spending over time".
+    if (before != null &&
+        _paidOn(col, before) <= 0 &&
+        _paidOn(col, Rec(id, {...before.d, ...data})) > 0)
+      'paidOn': Timestamp.now(),
     'updatedAt': FieldValue.serverTimestamp(),
   });
-
-  Future<void> update(String col, String id, Map<String, dynamic> data) =>
-      _c(col)
-          .doc(id)
-          .update({...data, 'updatedAt': FieldValue.serverTimestamp()});
 
   Future<void> remove(String col, String id) => _c(col).doc(id).delete();
 

@@ -19,10 +19,10 @@ class BudgetScreen extends ConsumerWidget {
     final planned = lines.fold(0.0, (a, r) => a + r.n('planned'));
     final total = wed?.n('totalBudget') ?? 0;
     final cap = total > 0 ? total : planned;
-    final spent = exp.fold(0.0, (a, r) => a + r.n('amount'));
+    final spent = exp.fold(0.0, (a, r) => a + r.n('paid'));
     double actual(String c) => exp
         .where((e) => e.s('category') == c)
-        .fold(0.0, (a, e) => a + e.n('amount'));
+        .fold(0.0, (a, e) => a + e.n('paid'));
 
     return Stack(
       children: [
@@ -149,6 +149,7 @@ class _Line extends ConsumerWidget {
         ),
         child: const Icon(Icons.delete_outline_rounded, color: Colors.white),
       ),
+      confirmDismiss: (_) => confirmDelete(context, rec.s('category')),
       onDismissed: (_) {
         ref.read(repoProvider).remove('budget', rec.id);
         toast(

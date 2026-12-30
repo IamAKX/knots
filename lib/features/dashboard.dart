@@ -31,14 +31,14 @@ class DashboardPage extends ConsumerWidget {
     final total = (wed?.n('totalBudget') ?? 0) > 0
         ? wed!.n('totalBudget')
         : planned;
-    final spent = _sum(exp, 'amount');
-    final paid = _sum(exp, 'paid');
+    final spent = _sum(exp, 'paid');
+    final due = _sum(exp, 'amount') - spent;
 
     // category slices
     final byCat = <String, double>{};
     for (final e in exp) {
       final c = e.s('category').isEmpty ? 'Misc' : e.s('category');
-      byCat[c] = (byCat[c] ?? 0) + e.n('amount');
+      byCat[c] = (byCat[c] ?? 0) + e.n('paid');
     }
     final catKeys = byCat.keys.toList()
       ..sort((a, b) => byCat[b]!.compareTo(byCat[a]!));
@@ -84,7 +84,7 @@ class DashboardPage extends ConsumerWidget {
         _QuickActions(ref: ref),
         const SizedBox(height: 18),
         Tiles(
-          min: 160,
+          min: 130,
           children: [
             StatTile(
               label: 'Total budget',
@@ -96,7 +96,7 @@ class DashboardPage extends ConsumerWidget {
               value: moneyShort(spent),
               icon: Icons.north_east_rounded,
               color: const Color(0xFFC06C52),
-              sub: '${moneyShort(paid)} paid',
+              sub: '${moneyShort(due)} pending',
             ),
             StatTile(
               label: 'Remaining',
@@ -127,7 +127,7 @@ class DashboardPage extends ConsumerWidget {
             _ChartCard(
               title: 'By side',
               child: Donut(
-                slices: sideSlices((s) => bySide(exp, s, 'amount')),
+                slices: sideSlices((s) => bySide(exp, s, 'paid')),
                 centerLabel: 'Spent',
               ),
             ),
@@ -150,8 +150,8 @@ class DashboardPage extends ConsumerWidget {
             children: [
               SplitBar(
                 label: 'Money spent',
-                groom: bySide(exp, 'groom', 'amount'),
-                bride: bySide(exp, 'bride', 'amount'),
+                groom: bySide(exp, 'groom', 'paid'),
+                bride: bySide(exp, 'bride', 'paid'),
               ),
               const SizedBox(height: 18),
               SplitBar(
@@ -427,7 +427,7 @@ class _QuickActions extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final items = [
-      ('Expense', Icons.receipt_long_rounded, mod.expenses),
+      ('Item', Icons.add_shopping_cart_rounded, mod.purchases),
       ('Guest', Icons.person_add_alt_1_rounded, mod.guests),
       ('Task', Icons.add_task_rounded, mod.tasks),
       ('Gift', Icons.card_giftcard_rounded, mod.gifts),
@@ -444,7 +444,17 @@ class _QuickActions extends StatelessWidget {
                 children: [
                   Icon(items[i].$2, size: 22, color: context.accent),
                   const SizedBox(height: 6),
-                  Text('+ ${items[i].$1}', style: context.tt.labelMedium),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        '+ ${items[i].$1}',
+                        style: context.tt.labelMedium,
+                        maxLines: 1,
+                      ),
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -487,22 +497,23 @@ class _TimeLine extends StatelessWidget {
   final List<Rec> exp;
   @override
   Widget build(BuildContext context) {
-    if (exp.isEmpty) {
+    final payments = exp.where((e) => e.n('paid') > 0);
+    if (payments.isEmpty) {
       return SizedBox(
         height: 140,
         child: Center(
           child: Text(
-            'Add expenses to see the trend',
+            'Payments will show the trend here',
             style: context.tt.bodyMedium?.copyWith(color: context.muted),
           ),
         ),
       );
     }
     final byMonth = <DateTime, double>{};
-    for (final e in exp) {
+    for (final e in payments) {
       final d = e.dt('date') ?? e.created;
       final k = DateTime(d.year, d.month);
-      byMonth[k] = (byMonth[k] ?? 0) + e.n('amount');
+      byMonth[k] = (byMonth[k] ?? 0) + e.n('paid');
     }
     final months = byMonth.keys.toList()..sort();
     var run = 0.0;
@@ -656,7 +667,7 @@ class _BudgetBars extends StatelessWidget {
                 final c = rows[i].s('category');
                 final a = exp
                     .where((e) => e.s('category') == c)
-                    .fold(0.0, (s, e) => s + e.n('amount'));
+                    .fold(0.0, (s, e) => s + e.n('paid'));
                 final p = rows[i].n('planned');
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
