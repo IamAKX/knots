@@ -89,7 +89,7 @@ class Module {
   final String Function(Rec) title_;
   final String Function(Rec) sub;
   final String Function(Rec)? trailing;
-  // Over (+) or under (-) the estimate, shown beside trailing.
+  // Over (+) or under (-) the estimate, shown before trailing.
   final double? Function(Rec)? delta;
   final Badge? Function(Rec)? badge;
   final List<Mark> Function(Rec)? marks;

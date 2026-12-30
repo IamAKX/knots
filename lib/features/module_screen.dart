@@ -394,8 +394,8 @@ class _Row extends ConsumerWidget {
                     : CrossAxisAlignment.center,
                 spacing: 4,
                 children: [
-                  Text(trailing, style: context.tt.titleMedium),
                   if (delta != null) _Delta(delta),
+                  Text(trailing, style: context.tt.titleMedium),
                 ],
               ),
             ],
